@@ -1,0 +1,32 @@
+.qqmusic-panel-box {
+    spacing: 2px;
+    padding-left: 3px;
+    padding-right: 3px;
+}
+
+.qqmusic-panel-title {
+    max-width: 220px;
+    padding-left: 3px;
+    padding-right: 3px;
+}
+
+.qqmusic-control-button {
+    padding: 3px;
+}
+
+.qqmusic-info-item {
+    padding-top: 8px;
+    padding-bottom: 8px;
+}
+
+.qqmusic-popup-title {
+    font-weight: bold;
+}
+
+.qqmusic-popup-artist {
+    color: rgba(255, 255, 255, 0.7);
+}
+
+.qqmusic-controls-box {
+    spacing: 8px;
+}

@@ -1,0 +1,17 @@
+*.asar
+*.asar.*
+work/
+backups/
+*.bak
+*.log
+*.tmp
+node_modules/
+__pycache__/
+.DS_Store
+
+.env
+.env.*
+*.cookie
+*.cookies
+*token*
+*session*

@@ -1,0 +1,7 @@
+{
+  "name": "QQMusic Controls",
+  "description": "Minimal GNOME panel controls for the locally installed QQMusic MPRIS player.",
+  "uuid": "qqmusic-controls@local",
+  "version": 2,
+  "shell-version": ["46"]
+}
