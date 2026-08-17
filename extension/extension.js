@@ -56,6 +56,48 @@ function playModePresentation(mode) {
     }
 }
 
+function playModeName(mode) {
+    switch (mode) {
+    case PLAY_MODE.RANDOM:
+        return 'RANDOM';
+    case PLAY_MODE.SEQUENTIAL:
+        return 'SEQUENTIAL';
+    case PLAY_MODE.SINGLE_CYCLE:
+        return 'SINGLE_CYCLE';
+    case PLAY_MODE.LIST_CYCLE:
+        return 'LIST_CYCLE';
+    default:
+        return 'UNKNOWN';
+    }
+}
+
+function loopModePresentation(mode) {
+    switch (mode) {
+    case PLAY_MODE.SEQUENTIAL:
+        return {
+            icon: 'media-playlist-no-repeat-symbolic',
+            label: '顺序播放（不循环）',
+        };
+    case PLAY_MODE.RANDOM:
+        return {
+            icon: 'media-playlist-no-repeat-symbolic',
+            label: '随机播放（不循环）',
+        };
+    case PLAY_MODE.LIST_CYCLE:
+        return {
+            icon: 'media-playlist-repeat-symbolic',
+            label: '列表循环',
+        };
+    case PLAY_MODE.SINGLE_CYCLE:
+        return {
+            icon: 'media-playlist-repeat-song-symbolic',
+            label: '单曲循环',
+        };
+    default:
+        return null;
+    }
+}
+
 function unpack(value) {
     if (value === null || value === undefined)
         return value;
@@ -145,7 +187,9 @@ class MprisPlayer {
         this._changedCallback = changedCallback;
         this._rootProxy = null;
         this._playerProxy = null;
-        this._playMode = null;
+        this._currentPlayMode = null;
+        this._lastNonRandomMode = null;
+        this._bridgeAvailable = false;
         this._playModeProbeGeneration = 0;
         this._stopped = false;
         this._state = {
@@ -158,6 +202,7 @@ class MprisPlayer {
             canPrevious: false,
             identity: '',
             playMode: null,
+            playModeBridgeAvailable: false,
         };
     }
 
@@ -196,7 +241,9 @@ class MprisPlayer {
     stop() {
         this._stopped = true;
         this._playModeProbeGeneration += 1;
-        this._playMode = null;
+        this._currentPlayMode = null;
+        this._lastNonRandomMode = null;
+        this._bridgeAvailable = false;
         this._rootProxy = null;
         this._playerProxy = null;
     }
@@ -225,7 +272,8 @@ class MprisPlayer {
             canNext: this._property(this._playerProxy, 'CanGoNext') === true,
             canPrevious: this._property(this._playerProxy, 'CanGoPrevious') === true,
             identity: textValue(this._property(this._rootProxy, 'Identity')),
-            playMode: this._playMode,
+            playMode: this._currentPlayMode,
+            playModeBridgeAvailable: this._bridgeAvailable,
         };
 
         this._changedCallback(this);
@@ -270,16 +318,44 @@ class MprisPlayer {
     }
 
     cyclePlayMode() {
+        if (this._currentPlayMode === PLAY_MODE.RANDOM) {
+            this.setPlayMode(this._lastNonRandomMode ?? PLAY_MODE.LIST_CYCLE);
+            return;
+        }
+
         this._sendPlayModeCommand('CyclePlayMode', {
             onSuccess: mode => this._publishPlayMode(mode),
-            onFailure: () => this._clearPlayMode(),
+            onFailure: () => this._markBridgeUnavailable(),
+        });
+    }
+
+    toggleRandomMode() {
+        if (this._currentPlayMode === null)
+            return;
+
+        const mode = this._currentPlayMode === PLAY_MODE.RANDOM ?
+            this._lastNonRandomMode ?? PLAY_MODE.LIST_CYCLE : PLAY_MODE.RANDOM;
+        this.setPlayMode(mode);
+    }
+
+    setPlayMode(mode) {
+        if (!Number.isInteger(mode) || !playModePresentation(mode))
+            return;
+
+        this._sendPlayModeCommand('SetPlayMode', {
+            request: {mode},
+            onSuccess: () => {
+                this._markBridgeAvailable();
+                this.refreshPlayMode();
+            },
+            onFailure: () => this._markBridgeUnavailable(),
         });
     }
 
     refreshPlayMode() {
         this._sendPlayModeCommand('GetPlayMode', {
             onSuccess: mode => this._publishPlayMode(mode),
-            onFailure: () => this._clearPlayMode(),
+            onFailure: () => this._markBridgeUnavailable(),
         });
     }
 
@@ -290,12 +366,12 @@ class MprisPlayer {
 
         const attempt = index => {
             if (this._stopped || generation !== this._playModeProbeGeneration ||
-                this._playMode !== null || index >= delays.length)
+                this._currentPlayMode !== null || index >= delays.length)
                 return;
 
             GLib.timeout_add(GLib.PRIORITY_DEFAULT, delays[index], () => {
                 if (this._stopped || generation !== this._playModeProbeGeneration ||
-                    this._playMode !== null)
+                    this._currentPlayMode !== null)
                     return GLib.SOURCE_REMOVE;
 
                 this._sendPlayModeCommand('GetPlayMode', {
@@ -306,8 +382,8 @@ class MprisPlayer {
                             return;
                         }
 
-                        console.log('[QQMusic Controls] GetPlayMode unavailable; hiding Loop');
-                        this._clearPlayMode();
+                        console.log('[QQMusic Controls] GetPlayMode unavailable; hiding Loop and Shuffle');
+                        this._markBridgeUnavailable();
                     },
                 });
                 return GLib.SOURCE_REMOVE;
@@ -321,19 +397,40 @@ class MprisPlayer {
         if (this._stopped || !Number.isInteger(mode) || !playModePresentation(mode))
             return;
 
-        this._playMode = mode;
+        if (this._currentPlayMode !== mode)
+            console.log(`[QQMusic Controls] playmode = ${playModeName(mode)}`);
+
+        if (mode !== PLAY_MODE.RANDOM && this._lastNonRandomMode !== mode) {
+            this._lastNonRandomMode = mode;
+            console.log(`[QQMusic Controls] last non-random = ${playModeName(mode)}`);
+        }
+        this._bridgeAvailable = true;
+        this._currentPlayMode = mode;
         this._sync();
     }
 
-    _clearPlayMode() {
-        if (this._playMode === null)
+    _markBridgeAvailable() {
+        if (this._bridgeAvailable)
             return;
 
-        this._playMode = null;
+        this._bridgeAvailable = true;
         this._sync();
     }
 
-    _sendPlayModeCommand(method, {onSuccess = null, onFailure = null} = {}) {
+    _markBridgeUnavailable() {
+        if (!this._bridgeAvailable && this._currentPlayMode === null)
+            return;
+
+        this._bridgeAvailable = false;
+        this._currentPlayMode = null;
+        this._sync();
+    }
+
+    _sendPlayModeCommand(method, {
+        request = {},
+        onSuccess = null,
+        onFailure = null,
+    } = {}) {
         if (this._stopped)
             return;
 
@@ -422,9 +519,9 @@ class MprisPlayer {
                 connection = source.connect_finish(result);
                 const reader = Gio.DataInputStream.new(connection.get_input_stream());
                 const writer = connection.get_output_stream();
-                const request = new TextEncoder().encode(
-                    `${JSON.stringify({method})}\n`);
-                writer.write_all(request, cancellable);
+                const encodedRequest = new TextEncoder().encode(
+                    `${JSON.stringify({method, ...request})}\n`);
+                writer.write_all(encodedRequest, cancellable);
                 readResponse(reader);
             } catch (error) {
                 finish(false, error.message);
@@ -575,18 +672,27 @@ function icon(name) {
     });
 }
 
-function controlButton(iconName, tooltip, callback) {
+function controlButton(iconName, tooltip, callback, {toggleMode = false} = {}) {
     const button = new St.Button({
         style_class: 'qqmusic-control-button',
         can_focus: true,
         reactive: true,
         track_hover: true,
+        toggle_mode: toggleMode,
         child: icon(iconName),
     });
     button.accessible_name = tooltip;
     button.tooltip_text = tooltip;
     button.connect('clicked', callback);
     return button;
+}
+
+function setButtonActive(button, active) {
+    button.checked = active;
+    if (active)
+        button.add_style_pseudo_class('checked');
+    else
+        button.remove_style_pseudo_class('checked');
 }
 
 const QQMusicIndicator = GObject.registerClass(
@@ -624,6 +730,11 @@ class QQMusicIndicator extends PanelMenu.Button {
             'media-playlist-repeat-symbolic',
             'Playback mode',
             () => this._activePlayer?.cyclePlayMode());
+        this._shuffleButton = controlButton(
+            'media-playlist-shuffle-symbolic',
+            '随机播放',
+            () => this._activePlayer?.toggleRandomMode(),
+            {toggleMode: true});
 
         this._panelBox.add_child(this._panelIcon);
         this._panelBox.add_child(this._panelTitle);
@@ -631,7 +742,21 @@ class QQMusicIndicator extends PanelMenu.Button {
         this._panelBox.add_child(this._playPauseButton);
         this._panelBox.add_child(this._nextButton);
         this._panelBox.add_child(this._loopButton);
+        this._panelBox.add_child(this._shuffleButton);
         this.add_child(this._panelBox);
+
+        this._menuBuilt = false;
+        this._menuInfoItem = null;
+        this._menuInfoTitle = null;
+        this._menuInfoArtist = null;
+        this._menuSeparator = null;
+        this._menuControlsItem = null;
+        this._menuPreviousButton = null;
+        this._menuPlayPauseButton = null;
+        this._menuNextButton = null;
+        this._menuLoopButton = null;
+        this._menuShuffleButton = null;
+        this._lastPlayModeUIKey = '';
 
         this._buildMenu();
         this.menu.connect('open-state-changed', (_menu, open) => {
@@ -662,7 +787,9 @@ class QQMusicIndicator extends PanelMenu.Button {
             playing ? 'media-playback-pause-symbolic' : 'media-playback-start-symbolic');
         this._playPauseButton.accessible_name = playing ? 'Pause' : 'Play';
         this._playPauseButton.tooltip_text = playing ? 'Pause' : 'Play';
-        this._updatePlayModeButton(state.playMode);
+        this._updatePlayModeButtons(
+            state.playMode,
+            state.playModeBridgeAvailable);
         this._buildMenu();
     }
 
@@ -672,85 +799,148 @@ class QQMusicIndicator extends PanelMenu.Button {
         this._previousButton.visible = false;
         this._playPauseButton.visible = false;
         this._nextButton.visible = false;
-        this._loopButton.visible = false;
+        this._updatePlayModeButtons(null, false);
         this.menu.close();
         this._buildMenu();
     }
 
-    _updatePlayModeButton(mode) {
-        const presentation = playModePresentation(mode);
-        this._loopButton.visible = presentation !== null;
-        if (!presentation)
+    _updatePlayModeButtons(
+        mode,
+        bridgeAvailable,
+        loopButton = this._loopButton,
+        shuffleButton = this._shuffleButton) {
+        const controlsVisible = bridgeAvailable === true;
+        const validMode = playModePresentation(mode) ? mode : PLAY_MODE.SEQUENTIAL;
+        loopButton.visible = controlsVisible;
+        loopButton.reactive = controlsVisible;
+        shuffleButton.visible = controlsVisible;
+        shuffleButton.reactive = controlsVisible;
+
+        const effectiveLoopPresentation = loopModePresentation(validMode);
+        if (effectiveLoopPresentation) {
+            loopButton.child = icon(effectiveLoopPresentation.icon);
+            loopButton.accessible_name = effectiveLoopPresentation.label;
+            loopButton.tooltip_text = effectiveLoopPresentation.label;
+        }
+
+        const randomActive = controlsVisible && validMode === PLAY_MODE.RANDOM;
+        setButtonActive(shuffleButton, randomActive);
+        shuffleButton.accessible_name = randomActive ?
+            '随机播放（已启用）' : '随机播放';
+        shuffleButton.tooltip_text = shuffleButton.accessible_name;
+
+        const uiKey = `${controlsVisible}:${validMode}:${randomActive}`;
+        if (this._lastPlayModeUIKey === uiKey)
             return;
 
-        this._loopButton.child = icon(presentation.icon);
-        this._loopButton.accessible_name = presentation.label;
-        this._loopButton.tooltip_text = presentation.label;
+        this._lastPlayModeUIKey = uiKey;
+        console.log(`[QQMusic Controls] shuffle active=${randomActive}`);
+        console.log(`[QQMusic Controls] loop visible=${controlsVisible}`);
+        console.log(`[QQMusic Controls] shuffle visible=${controlsVisible}`);
     }
 
     _buildMenu() {
-        this.menu.removeAll();
+        if (!this._menuBuilt) {
+            this.menu.removeAll();
 
-        if (!this._state)
-            return;
-
-        const title = this._state.title || this._state.artist;
-        if (title) {
-            const infoItem = new PopupMenu.PopupBaseMenuItem({
+            this._menuInfoItem = new PopupMenu.PopupBaseMenuItem({
                 reactive: false,
                 can_focus: false,
                 style_class: 'qqmusic-info-item',
             });
             const infoBox = new St.BoxLayout({ vertical: true });
-            infoBox.add_child(new St.Label({
-                text: this._state.title || '',
+            this._menuInfoTitle = new St.Label({
                 style_class: 'qqmusic-popup-title',
-            }));
-            if (this._state.artist) {
-                infoBox.add_child(new St.Label({
-                    text: this._state.artist,
-                    style_class: 'qqmusic-popup-artist',
-                }));
-            }
-            infoItem.add_child(infoBox);
-            this.menu.addMenuItem(infoItem);
-            this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+                text: '',
+            });
+            this._menuInfoArtist = new St.Label({
+                style_class: 'qqmusic-popup-artist',
+                text: '',
+            });
+            infoBox.add_child(this._menuInfoTitle);
+            infoBox.add_child(this._menuInfoArtist);
+            this._menuInfoItem.add_child(infoBox);
+            this._menuSeparator = new PopupMenu.PopupSeparatorMenuItem();
+
+            this._menuControlsItem = new PopupMenu.PopupBaseMenuItem({
+                reactive: false,
+                can_focus: false,
+                style_class: 'qqmusic-popup-controls',
+            });
+            const controlsBox = new St.BoxLayout({ style_class: 'qqmusic-controls-box' });
+            this._menuControlsItem.add_child(controlsBox);
+            this._menuPreviousButton = controlButton(
+                'media-skip-backward-symbolic',
+                'Previous',
+                () => this._activePlayer?.previous());
+            this._menuPlayPauseButton = controlButton(
+                'media-playback-start-symbolic',
+                'Play',
+                () => this._activePlayer?.playPause());
+            this._menuNextButton = controlButton(
+                'media-skip-forward-symbolic',
+                'Next',
+                () => this._activePlayer?.next());
+            this._menuLoopButton = controlButton(
+                'media-playlist-repeat-symbolic',
+                'Playback mode',
+                () => this._activePlayer?.cyclePlayMode());
+            this._menuShuffleButton = controlButton(
+                'media-playlist-shuffle-symbolic',
+                '随机播放',
+                () => this._activePlayer?.toggleRandomMode(),
+                {toggleMode: true});
+            controlsBox.add_child(this._menuPreviousButton);
+            controlsBox.add_child(this._menuPlayPauseButton);
+            controlsBox.add_child(this._menuNextButton);
+            controlsBox.add_child(this._menuLoopButton);
+            controlsBox.add_child(this._menuShuffleButton);
+
+            this.menu.addMenuItem(this._menuInfoItem);
+            this.menu.addMenuItem(this._menuSeparator);
+            this.menu.addMenuItem(this._menuControlsItem);
+            this._menuBuilt = true;
         }
 
-        const controlsItem = new PopupMenu.PopupBaseMenuItem({
-            reactive: false,
-            can_focus: false,
-            style_class: 'qqmusic-popup-controls',
-        });
-        const controlsBox = new St.BoxLayout({ style_class: 'qqmusic-controls-box' });
-        controlsItem.add_child(controlsBox);
-        controlsBox.add_child(controlButton(
-            'media-skip-backward-symbolic',
-            'Previous',
-            () => this._activePlayer?.previous()));
-        controlsBox.add_child(controlButton(
-            this._state.status === 'Playing' ?
-                'media-playback-pause-symbolic' : 'media-playback-start-symbolic',
-            this._state.status === 'Playing' ? 'Pause' : 'Play',
-            () => this._activePlayer?.playPause()));
-        controlsBox.add_child(controlButton(
-            'media-skip-forward-symbolic',
-            'Next',
-            () => this._activePlayer?.next()));
-        const modeButton = controlButton(
-            'media-playlist-repeat-symbolic',
-            'Playback mode',
-            () => this._activePlayer?.cyclePlayMode());
-        const presentation = playModePresentation(this._state.playMode);
-        modeButton.visible = presentation !== null;
-        if (presentation) {
-            modeButton.child = icon(presentation.icon);
-            modeButton.accessible_name = presentation.label;
-            modeButton.tooltip_text = presentation.label;
-        }
-        controlsBox.add_child(modeButton);
+        this._updateMenu();
+    }
 
-        this.menu.addMenuItem(controlsItem);
+    _updateMenu() {
+        const state = this._state;
+        const hasPlayer = Boolean(this._activePlayer && state);
+        const hasInfo = hasPlayer && Boolean(state.title || state.artist);
+
+        this._menuInfoItem.visible = hasInfo;
+        this._menuSeparator.visible = hasInfo;
+        this._menuControlsItem.visible = hasPlayer;
+
+        if (!hasPlayer) {
+            this._updatePlayModeButtons(
+                null,
+                false,
+                this._menuLoopButton,
+                this._menuShuffleButton);
+            return;
+        }
+
+        this._menuInfoTitle.text = state.title || '';
+        this._menuInfoTitle.visible = Boolean(state.title);
+        this._menuInfoArtist.text = state.artist || '';
+        this._menuInfoArtist.visible = Boolean(state.artist);
+
+        this._menuPreviousButton.visible = state.canPrevious;
+        this._menuNextButton.visible = state.canNext;
+        this._menuPlayPauseButton.visible = state.canPlay || state.canPause;
+        const playing = state.status === 'Playing';
+        this._menuPlayPauseButton.child = icon(
+            playing ? 'media-playback-pause-symbolic' : 'media-playback-start-symbolic');
+        this._menuPlayPauseButton.accessible_name = playing ? 'Pause' : 'Play';
+        this._menuPlayPauseButton.tooltip_text = playing ? 'Pause' : 'Play';
+        this._updatePlayModeButtons(
+            state.playMode,
+            state.playModeBridgeAvailable,
+            this._menuLoopButton,
+            this._menuShuffleButton);
     }
 });
 
