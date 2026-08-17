@@ -672,14 +672,13 @@ function icon(name) {
     });
 }
 
-function controlButton(iconName, tooltip, callback, {toggleMode = false} = {}) {
+function controlButton(iconActor, tooltip, callback) {
     const button = new St.Button({
         style_class: 'qqmusic-control-button',
         can_focus: true,
         reactive: true,
         track_hover: true,
-        toggle_mode: toggleMode,
-        child: icon(iconName),
+        child: typeof iconActor === 'string' ? icon(iconActor) : iconActor,
     });
     button.accessible_name = tooltip;
     button.tooltip_text = tooltip;
@@ -687,12 +686,15 @@ function controlButton(iconName, tooltip, callback, {toggleMode = false} = {}) {
     return button;
 }
 
-function setButtonActive(button, active) {
-    button.checked = active;
-    if (active)
-        button.add_style_pseudo_class('checked');
-    else
-        button.remove_style_pseudo_class('checked');
+const ACTIVE_OPACITY = 255;
+const INACTIVE_OPACITY = 128;
+
+function logPlayModeUIState(mode, loopButton, shuffleButton, loopIcon, shuffleIcon) {
+    console.log(`[QQMusic Controls] actor-state mode=${mode} ` +
+        `loop.visible=${loopButton.visible} loop.reactive=${loopButton.reactive} ` +
+        `loop.opacity=${loopIcon.opacity} ` +
+        `shuffle.visible=${shuffleButton.visible} shuffle.reactive=${shuffleButton.reactive} ` +
+        `shuffle.opacity=${shuffleIcon.opacity}`);
 }
 
 const QQMusicIndicator = GObject.registerClass(
@@ -726,15 +728,16 @@ class QQMusicIndicator extends PanelMenu.Button {
             'media-skip-forward-symbolic',
             'Next',
             () => this._activePlayer?.next());
+        this._loopIcon = icon('media-playlist-repeat-symbolic');
         this._loopButton = controlButton(
-            'media-playlist-repeat-symbolic',
+            this._loopIcon,
             'Playback mode',
             () => this._activePlayer?.cyclePlayMode());
+        this._shuffleIcon = icon('media-playlist-shuffle-symbolic');
         this._shuffleButton = controlButton(
-            'media-playlist-shuffle-symbolic',
+            this._shuffleIcon,
             '随机播放',
-            () => this._activePlayer?.toggleRandomMode(),
-            {toggleMode: true});
+            () => this._activePlayer?.toggleRandomMode());
 
         this._panelBox.add_child(this._panelIcon);
         this._panelBox.add_child(this._panelTitle);
@@ -756,6 +759,8 @@ class QQMusicIndicator extends PanelMenu.Button {
         this._menuNextButton = null;
         this._menuLoopButton = null;
         this._menuShuffleButton = null;
+        this._menuLoopIcon = null;
+        this._menuShuffleIcon = null;
         this._lastPlayModeUIKey = '';
 
         this._buildMenu();
@@ -787,7 +792,7 @@ class QQMusicIndicator extends PanelMenu.Button {
             playing ? 'media-playback-pause-symbolic' : 'media-playback-start-symbolic');
         this._playPauseButton.accessible_name = playing ? 'Pause' : 'Play';
         this._playPauseButton.tooltip_text = playing ? 'Pause' : 'Play';
-        this._updatePlayModeButtons(
+        this._updatePlayModeUI(
             state.playMode,
             state.playModeBridgeAvailable);
         this._buildMenu();
@@ -799,18 +804,22 @@ class QQMusicIndicator extends PanelMenu.Button {
         this._previousButton.visible = false;
         this._playPauseButton.visible = false;
         this._nextButton.visible = false;
-        this._updatePlayModeButtons(null, false);
+        this._updatePlayModeUI(null, false);
         this.menu.close();
         this._buildMenu();
     }
 
-    _updatePlayModeButtons(
+    _updatePlayModeUI(
         mode,
         bridgeAvailable,
         loopButton = this._loopButton,
         shuffleButton = this._shuffleButton) {
         const controlsVisible = bridgeAvailable === true;
         const validMode = playModePresentation(mode) ? mode : PLAY_MODE.SEQUENTIAL;
+        const loopIcon = loopButton === this._loopButton ?
+            this._loopIcon : this._menuLoopIcon;
+        const shuffleIcon = shuffleButton === this._shuffleButton ?
+            this._shuffleIcon : this._menuShuffleIcon;
         loopButton.visible = controlsVisible;
         loopButton.reactive = controlsVisible;
         shuffleButton.visible = controlsVisible;
@@ -818,23 +827,32 @@ class QQMusicIndicator extends PanelMenu.Button {
 
         const effectiveLoopPresentation = loopModePresentation(validMode);
         if (effectiveLoopPresentation) {
-            loopButton.child = icon(effectiveLoopPresentation.icon);
+            loopIcon.icon_name = effectiveLoopPresentation.icon;
             loopButton.accessible_name = effectiveLoopPresentation.label;
             loopButton.tooltip_text = effectiveLoopPresentation.label;
         }
 
-        const randomActive = controlsVisible && validMode === PLAY_MODE.RANDOM;
-        setButtonActive(shuffleButton, randomActive);
-        shuffleButton.accessible_name = randomActive ?
+        loopIcon.opacity = ACTIVE_OPACITY;
+        shuffleIcon.opacity = ACTIVE_OPACITY;
+        if (validMode === PLAY_MODE.RANDOM)
+            loopIcon.opacity = INACTIVE_OPACITY;
+        else if (validMode === PLAY_MODE.SEQUENTIAL ||
+            validMode === PLAY_MODE.SINGLE_CYCLE ||
+            validMode === PLAY_MODE.LIST_CYCLE)
+            shuffleIcon.opacity = INACTIVE_OPACITY;
+        const randomMode = controlsVisible && validMode === PLAY_MODE.RANDOM;
+        shuffleButton.accessible_name = randomMode ?
             '随机播放（已启用）' : '随机播放';
         shuffleButton.tooltip_text = shuffleButton.accessible_name;
 
-        const uiKey = `${controlsVisible}:${validMode}:${randomActive}`;
+        logPlayModeUIState(validMode, loopButton, shuffleButton, loopIcon, shuffleIcon);
+
+        const uiKey = `${controlsVisible}:${validMode}`;
         if (this._lastPlayModeUIKey === uiKey)
             return;
 
         this._lastPlayModeUIKey = uiKey;
-        console.log(`[QQMusic Controls] shuffle active=${randomActive}`);
+        console.log(`[QQMusic Controls] playmode=${playModeName(validMode)}`);
         console.log(`[QQMusic Controls] loop visible=${controlsVisible}`);
         console.log(`[QQMusic Controls] shuffle visible=${controlsVisible}`);
     }
@@ -881,15 +899,16 @@ class QQMusicIndicator extends PanelMenu.Button {
                 'media-skip-forward-symbolic',
                 'Next',
                 () => this._activePlayer?.next());
+            this._menuLoopIcon = icon('media-playlist-repeat-symbolic');
             this._menuLoopButton = controlButton(
-                'media-playlist-repeat-symbolic',
+                this._menuLoopIcon,
                 'Playback mode',
                 () => this._activePlayer?.cyclePlayMode());
+            this._menuShuffleIcon = icon('media-playlist-shuffle-symbolic');
             this._menuShuffleButton = controlButton(
-                'media-playlist-shuffle-symbolic',
+                this._menuShuffleIcon,
                 '随机播放',
-                () => this._activePlayer?.toggleRandomMode(),
-                {toggleMode: true});
+                () => this._activePlayer?.toggleRandomMode());
             controlsBox.add_child(this._menuPreviousButton);
             controlsBox.add_child(this._menuPlayPauseButton);
             controlsBox.add_child(this._menuNextButton);
@@ -915,7 +934,7 @@ class QQMusicIndicator extends PanelMenu.Button {
         this._menuControlsItem.visible = hasPlayer;
 
         if (!hasPlayer) {
-            this._updatePlayModeButtons(
+            this._updatePlayModeUI(
                 null,
                 false,
                 this._menuLoopButton,
@@ -936,7 +955,7 @@ class QQMusicIndicator extends PanelMenu.Button {
             playing ? 'media-playback-pause-symbolic' : 'media-playback-start-symbolic');
         this._menuPlayPauseButton.accessible_name = playing ? 'Pause' : 'Play';
         this._menuPlayPauseButton.tooltip_text = playing ? 'Pause' : 'Play';
-        this._updatePlayModeButtons(
+        this._updatePlayModeUI(
             state.playMode,
             state.playModeBridgeAvailable,
             this._menuLoopButton,
