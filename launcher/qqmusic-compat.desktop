@@ -1,0 +1,15 @@
+[Desktop Entry]
+Name=QQ Music (compatibility mode)
+Name[zh_CN]=QQ音乐（兼容模式）
+GenericName=Music Player
+Comment=Tencent QQMusic with the Electron GPU sandbox disabled
+Comment[zh_CN]=禁用 Electron GPU 沙箱的腾讯 QQ音乐兼容启动器
+Exec=/opt/qqmusic/qqmusic --disable-gpu-sandbox %U
+TryExec=/opt/qqmusic/qqmusic
+Terminal=false
+Type=Application
+Icon=qqmusic
+StartupWMClass=qqmusic
+Categories=AudioVideo;Audio;Player;
+Keywords=QQ;Music;音乐;
+X-QQMusic-Gnome-Controls-Managed=true

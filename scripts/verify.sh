@@ -15,6 +15,21 @@ node --check "$REPO_DIR/patch/patch-playmode.js"
 node -e 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))' \
     "$REPO_DIR/extension/metadata.json"
 
+grep -Fqx -- 'Exec=/opt/qqmusic/qqmusic --disable-gpu-sandbox %U' \
+    "$REPO_DIR/launcher/qqmusic-compat.desktop" || die "compatibility launcher command mismatch"
+grep -Fqx -- 'Hidden=true' "$REPO_DIR/launcher/qqmusic.desktop" || \
+    die "original launcher mask is missing"
+grep -Fqx -- 'X-QQMusic-Gnome-Controls-Managed=true' \
+    "$REPO_DIR/launcher/qqmusic.desktop" || die "launcher management marker is missing"
+grep -Fqx -- 'X-QQMusic-Gnome-Controls-Managed=true' \
+    "$REPO_DIR/launcher/qqmusic-compat.desktop" || die "compatibility launcher marker is missing"
+
+if command -v desktop-file-validate >/dev/null; then
+    desktop-file-validate "$REPO_DIR"/launcher/*.desktop
+else
+    printf 'desktop-file-validate not installed; skipped.\n'
+fi
+
 [[ "$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).uuid)' "$REPO_DIR/extension/metadata.json")" == \
     "qqmusic-controls@local" ]] || die "extension UUID mismatch"
 
