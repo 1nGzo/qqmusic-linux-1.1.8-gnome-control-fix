@@ -2,6 +2,26 @@
 
 These commands are read-only unless explicitly described otherwise.
 
+## Window closes immediately after launch
+
+Run QQMusic from a terminal with logging enabled:
+
+```bash
+ELECTRON_ENABLE_LOGGING=1 /opt/qqmusic/qqmusic --enable-logging=stderr
+```
+
+If the output reports repeated GPU-process crashes followed by `The display
+compositor is frequently crashing`, install the optional compatibility
+launcher:
+
+```bash
+./scripts/install-launcher.sh
+```
+
+This launcher disables only the Electron GPU-process sandbox. It is narrower
+than `--no-sandbox`, but still reduces process isolation; see the security note
+in the main README.
+
 ## Extension not visible
 
 ```bash

@@ -43,6 +43,30 @@ bundles are distributed by this repository.
 
 ## Install
 
+### Optional startup compatibility launcher
+
+QQMusic 1.1.8 bundles Electron 8.2.1. On some current Linux graphics stacks,
+its GPU subprocess can repeatedly crash until Electron exits with `The display
+compositor is frequently crashing`. Installing the optional user-level launcher
+passes `--disable-gpu-sandbox`, which is also required by the
+[Flathub package](https://github.com/flathub/com.qq.QQmusic/blob/master/com.qq.QQmusic.yml):
+
+```bash
+./scripts/install-launcher.sh
+```
+
+Open **QQ Music (compatibility mode)** from the application menu afterwards.
+The installer validates the Debian package version, creates a distinct desktop
+application ID to avoid stale desktop-menu caches, and masks the original menu
+entry only for the current user. It does not modify `/opt/qqmusic/` or any
+system desktop file.
+
+This workaround weakens isolation for the Electron GPU subprocess. Use it only
+when the normal launcher crashes, and remove it after upgrading to a version
+that starts without the flag.
+
+### GNOME controls and playback-mode patch
+
 Install the ASAR CLI separately if needed:
 
 ```bash
@@ -79,6 +103,13 @@ Remove only this extension:
 
 ```bash
 ./scripts/uninstall-extension.sh
+```
+
+Remove the optional startup compatibility launcher and restore the original
+application-menu entry:
+
+```bash
+./scripts/uninstall-launcher.sh
 ```
 
 Restoring the QQMusic archive does not modify the user's authentication data,
